@@ -23,7 +23,7 @@ NES（`.nsf`/`.nsfe`）、SNES（`.spc`/`.spc2`）、VGM（`.vgm`/`.vgz`）の�
 
    - **FluidSynth** — MIDIをWAVへレンダリングするのに使用
    - **ffmpeg** — WAVのミックスに使用
-   - **Rubber Band** — 原曲の速度・ピッチ変更に使用
+   - **Rubber Band** — 原曲の速度・ピッチ変更に使用（試聴では高速なエンジン、WAVダウンロード・バリエーション・トラック別出力では高品質なエンジンを使います）
 
 3. General MIDI SoundFont（`.sf2`/`.sf3`）をユーザーのSound Banksディレクトリへ配置します。SoundFontはアプリに同梱・ダウンロードされません。
 

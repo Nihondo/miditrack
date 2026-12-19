@@ -49,7 +49,7 @@ from .errors import (
 )
 from .gm import DEFAULT_GM_PROGRAM, instrument_catalog
 from .midi import TrackInfo
-from .runtime_dependencies import RuntimeDependencies
+from .runtime_dependencies import RuntimeDependencies, StemTransformer
 from .render_service import (
     CachedRenderRequest,
     PreviewRenderRequest,
@@ -128,7 +128,7 @@ AUDIO_SOURCE_HISTORY_LIMIT = 6
 RendererFunc = Callable[[Path, Path, "Path | None"], None]
 ListSongsFunc = Callable[[SourceFormat, Path], "tuple[dict[str, Any], list[dict[str, Any]]]"]
 ConvertFunc = Callable[[SourceFormat, Path, Path, "dict[str, Any]"], "tuple[Path | None, Path | None]"]
-StemTransformerFunc = Callable[[Path, Path, float, int], None]
+StemTransformerFunc = StemTransformer
 MixerFunc = Callable[["list[tuple[Path, float]]", Path], None]
 GainApplierFunc = Callable[[Path, Path, float], None]
 LibvgmRendererFunc = Callable[
@@ -678,7 +678,13 @@ def create_app(
         return speed != midi.DEFAULT_SPEED_RATIO or transpose != midi.DEFAULT_TRANSPOSE_SEMITONES
 
     def _synced_stem(
-        stem_path: Path, label: str, work_dir: Path, speed: float, transpose: int
+        stem_path: Path,
+        label: str,
+        work_dir: Path,
+        speed: float,
+        transpose: int,
+        *,
+        fine: bool,
     ) -> Path:
         """実機ステムを指定の速度・移調へrubberbandで揃える。
 
@@ -688,9 +694,11 @@ def create_app(
         スクリプト側のファイル名規則や出力ファイル探索には依存しない。
         speed/transposeを引数で受ける理由は_apply_to()と同じ
         （バリエーション一括生成がセッションの値を書き換えずに済むようにするため）。
+        fineは最終出力（品質モード・バリエーション・トラック書き出し）でTrue（R3）、
+        試聴（高速モード・プレビュー）でFalse（R2）にする。
         """
         output_path = work_dir / f"{label}.synced.wav"
-        transform_stem(stem_path, output_path, speed, transpose)
+        transform_stem(stem_path, output_path, speed, transpose, fine=fine)
         return output_path
 
     def _render_chip_targets(indices: list[int], output_path: Path) -> None:
@@ -940,6 +948,7 @@ def create_app(
         chip_render_stems: list[tuple[Path, float]] | None = None,
         include_session_stems: bool = True,
         breakdown: RenderBreakdown | None = None,
+        fine_stems: bool,
     ) -> None:
         """適用済みMIDI(applied_path)をwav_pathへレンダリングする。
 
@@ -1001,12 +1010,23 @@ def create_app(
                 stem_sync_dir = web_session.root / f"render-{render_id:04d}.stemsync"
                 stem_sync_dir.mkdir()
                 if stem is not None:
-                    stem = _synced_stem(stem, "noise", stem_sync_dir, speed, transpose)
+                    stem = _synced_stem(
+                        stem, "noise", stem_sync_dir, speed, transpose, fine=fine_stems
+                    )
                 if dac_stem is not None:
-                    dac_stem = _synced_stem(dac_stem, "dac", stem_sync_dir, speed, transpose)
+                    dac_stem = _synced_stem(
+                        dac_stem, "dac", stem_sync_dir, speed, transpose, fine=fine_stems
+                    )
                 chip_render_stems = [
                     (
-                        _synced_stem(path, f"chiprender{index}", stem_sync_dir, speed, transpose),
+                        _synced_stem(
+                            path,
+                            f"chiprender{index}",
+                            stem_sync_dir,
+                            speed,
+                            transpose,
+                            fine=fine_stems,
+                        ),
                         gain,
                     )
                     for index, (path, gain) in enumerate(chip_render_stems)
@@ -1116,6 +1136,7 @@ def create_app(
                         transpose=web_session.transpose_semitones,
                         sample_rate=RENDER_SAMPLE_RATES[mode],
                         breakdown=breakdown,
+                        fine_stems=mode == QUALITY_RENDER_MODE,
                     )
 
                 return CachedRenderRequest(cache_key, mode, state_key, render_to)
@@ -1339,6 +1360,7 @@ def create_app(
                         chip_render_stems=preview_chip_stems,
                         include_session_stems=False,
                         breakdown=breakdown,
+                        fine_stems=False,
                     )
                     return window
                 finally:
@@ -1570,6 +1592,7 @@ def create_app(
                         speed=combo_speed,
                         transpose=combo_transpose,
                         chip_render_stems=shared_chip_stems,
+                        fine_stems=True,
                     )
 
                 with ThreadPoolExecutor(max_workers=_render_workers()) as executor:
@@ -1686,7 +1709,9 @@ def create_app(
             """
             synced_path = raw_path
             if has_transform:
-                synced_path = _synced_stem(raw_path, label, stem_dir, speed, transpose)
+                synced_path = _synced_stem(
+                    raw_path, label, stem_dir, speed, transpose, fine=True
+                )
             if gain == 1.0:
                 return synced_path
             gained_path = work_dir / f"{label}_gain.wav"
@@ -1775,9 +1800,13 @@ def create_app(
                     stem_sync_dir = work_dir / "stemsync"
                     stem_sync_dir.mkdir()
                     if stem is not None:
-                        stem = _synced_stem(stem, "noise", stem_sync_dir, speed, transpose)
+                        stem = _synced_stem(
+                            stem, "noise", stem_sync_dir, speed, transpose, fine=True
+                        )
                     if dac_stem is not None:
-                        dac_stem = _synced_stem(dac_stem, "dac", stem_sync_dir, speed, transpose)
+                        dac_stem = _synced_stem(
+                            dac_stem, "dac", stem_sync_dir, speed, transpose, fine=True
+                        )
 
                 chip_plan_misses = list(chip_plan.misses)
                 try:
@@ -1828,7 +1857,14 @@ def create_app(
                         else:
                             synced_inputs = [
                                 (
-                                    _synced_stem(raw_path, f"chiptracksmix{i}", work_dir, speed, transpose)
+                                    _synced_stem(
+                                        raw_path,
+                                        f"chiptracksmix{i}",
+                                        work_dir,
+                                        speed,
+                                        transpose,
+                                        fine=True,
+                                    )
                                     if has_transform
                                     else raw_path,
                                     gain,

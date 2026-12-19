@@ -42,6 +42,7 @@ class TestTransformStem(unittest.TestCase):
             [
                 "rubberband",
                 "-q",
+                "-3",
                 "-t",
                 "0.833333",
                 "-p",
@@ -53,6 +54,17 @@ class TestTransformStem(unittest.TestCase):
         self.assertFalse(kwargs.get("shell", False))
         self.assertTrue(self.output_path.is_file())
         self.assertFalse(self.output_path.with_suffix(".partial.wav").exists())
+
+    def test_fast_engine_when_fine_is_false(self) -> None:
+        with mock.patch(
+            "miditrack.rubberband.subprocess.run", side_effect=self._fake_success_run()
+        ) as mocked:
+            rubberband.transform_stem(self.input_path, self.output_path, 1.2, -2, fine=False)
+
+        (argv,), _kwargs = mocked.call_args
+        self.assertEqual(argv[:3], ["rubberband", "-q", "-2"])
+        self.assertNotIn("-3", argv)
+        self.assertNotIn("-F", argv)
 
     def test_space_and_ampersand_paths_survive_unmangled(self) -> None:
         with mock.patch(

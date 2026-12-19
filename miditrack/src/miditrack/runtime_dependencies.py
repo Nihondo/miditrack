@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from . import convert, libvgm, mix, nsf_chip, render, rubberband
 from .convert import SourceFormat
@@ -12,7 +12,14 @@ from .convert import SourceFormat
 Renderer = Callable[[Path, Path, Path | None], None]
 ListSongs = Callable[[SourceFormat, Path], tuple[dict[str, Any], list[dict[str, Any]]]]
 Converter = Callable[[SourceFormat, Path, Path, dict[str, Any]], tuple[Path | None, Path | None]]
-StemTransformer = Callable[[Path, Path, float, int], None]
+class StemTransformer(Protocol):
+    """実音声ステムを速度・移調へ揃える関数。fine=TrueでR3（高品質）を使う。"""
+
+    def __call__(
+        self, input_path: Path, output_path: Path, speed: float, transpose: int, *, fine: bool
+    ) -> None: ...
+
+
 Mixer = Callable[[list[tuple[Path, float]], Path], None]
 GainApplier = Callable[[Path, Path, float], None]
 LibvgmRenderer = Callable[[Path, Path, int, list[libvgm.LibvgmTarget]], None]

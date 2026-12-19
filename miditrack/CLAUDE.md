@@ -118,7 +118,11 @@ response rather than absorb business logic.
   generated SoundFont selection. Keep these meanings distinct when splitting
   render jobs and mixing outputs.
 - `rubberband.py` keeps real-audio stems synchronized with MIDI speed/pitch;
-  validation of those transforms stays in `midi.py`.
+  validation of those transforms stays in `midi.py`. Audition renders (fast
+  mode and windowed previews) use the R2 engine (`fine=False`); final outputs
+  (quality mode/WAV download, variations, per-track export) use R3
+  (`fine=True`, about 5x slower). Never pass formant preservation (`-F`): the
+  MIDI side re-renders notes without it, so stems must shift harmonics alike.
 - `mix.py` alone constructs ffmpeg mix/gain argv. Resample all inputs to the
   selected render rate before mixing.
 - Render IDs are monotonic. An old audio URL with a known ID must retain its

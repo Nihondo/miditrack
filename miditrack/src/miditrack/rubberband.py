@@ -9,6 +9,10 @@ from .errors import RubberBandError
 from .tooling import has_wave_audio, stderr_tail
 
 RUBBERBAND_TIMEOUT_SECONDS = 900
+# R3（finer）はR2（faster）より高品質だが、3分のステムで約5倍の処理時間がかかる
+# （R2 約1.5秒、R3 約7.9秒）。最終出力はR3、試聴はR2を使う。
+FINE_ENGINE_ARG = "-3"
+FAST_ENGINE_ARG = "-2"
 _STDERR_TAIL_LINES = 20
 
 
@@ -26,11 +30,19 @@ def _validate_output_file(output_path: Path) -> None:
 
 
 def transform_stem(
-    input_path: Path, output_path: Path, speed: float, transpose: int
+    input_path: Path,
+    output_path: Path,
+    speed: float,
+    transpose: int,
+    *,
+    fine: bool = True,
 ) -> None:
     """WAVステムを指定した速度・移調へ変換して ``output_path`` に保存する。
 
     MIDI側の速度倍率に合わせるため、rubberbandのテンポ比には ``1 / speed`` を渡す。
+    ``fine`` がTrueならR3エンジン（高品質）、FalseならR2エンジン（高速）で処理する。
+    MIDI側は移調したノートで鳴らし直すため、ステムもフォルマント保持（``-F``）は
+    使わず倍音構造ごと移調する。
     出力は一時ファイルへ生成してから原子的に置き換え、失敗時に不完全な最終出力を
     残さない。失敗時は ``RubberBandError`` を送出する。
     """
@@ -45,6 +57,7 @@ def transform_stem(
     argv = [
         "rubberband",
         "-q",
+        FINE_ENGINE_ARG if fine else FAST_ENGINE_ARG,
         "-t",
         f"{1 / speed:.6f}",
         "-p",

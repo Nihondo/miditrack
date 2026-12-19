@@ -23,7 +23,7 @@ Turn chiptune music — NES (`.nsf`/`.nsfe`), SNES (`.spc`/`.spc2`), or VGM (`.v
 
    - **FluidSynth** — used to render MIDI to WAV
    - **ffmpeg** — used to mix WAVs together
-   - **Rubber Band** — used to change the original audio's speed/pitch
+   - **Rubber Band** — used to change the original audio's speed/pitch (the fast engine while auditioning; the higher-quality engine for WAV downloads, variations, and per-track export)
 
 3. Put a General MIDI SoundFont (`.sf2`/`.sf3`) in your user Sound Banks directory. SoundFonts are never bundled or downloaded with the app.
 

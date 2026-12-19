@@ -157,7 +157,7 @@ class TestWebApp(unittest.TestCase):
             return None, None
 
         def fake_stem_transformer(
-            input_path: Path, output_path: Path, speed: float, transpose: int
+            input_path: Path, output_path: Path, speed: float, transpose: int, *, fine: bool
         ) -> None:
             self.stem_transform_calls.append((input_path, output_path, speed, transpose))
             output_path.write_bytes(b"0" * 100)
@@ -2827,10 +2827,10 @@ class TestWebAppChipStem(unittest.TestCase):
         # バッチの各組み合わせは自分自身のspeed/transposeでのみステム同期を判定する
         # （セッション値でも「バッチだから常に同期」でもない）。speed=1.0/transpose=0の
         # 組み合わせでは同期が走らないことが、この判定が正しく個別に行われている証拠。
-        stem_transform_calls: list[tuple[float, int]] = []
+        stem_transform_calls: list[tuple[float, int, bool]] = []
 
-        def fake_stem_transformer(_input_path, output_path, speed, transpose):
-            stem_transform_calls.append((speed, transpose))
+        def fake_stem_transformer(_input_path, output_path, speed, transpose, *, fine):
+            stem_transform_calls.append((speed, transpose, fine))
             output_path.write_bytes(b"S" * 120)
 
         app = create_app(
@@ -2860,13 +2860,14 @@ class TestWebAppChipStem(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         # speed=1.0/transpose=0の組み合わせは既定値なので同期しない。
         # speed=1.2/transpose=0の組み合わせだけが同期される。
-        self.assertEqual(stem_transform_calls, [(1.2, 0)])
+        # バリエーションは最終出力なのでR3エンジンで同期する。
+        self.assertEqual(stem_transform_calls, [(1.2, 0, True)])
         app.config["MIDITRACK_SESSION"].clear()
 
     def test_variations_mix_each_combination(self) -> None:
         # 一部の組み合わせは非既定のspeed/transposeとなりステム同期が必要になるため、
         # setUp()の既定app（stem_transformer未注入）ではなくfakeを注入したappを使う。
-        def fake_stem_transformer(_input_path, output_path, _speed, _transpose):
+        def fake_stem_transformer(_input_path, output_path, _speed, _transpose, *, fine):
             output_path.write_bytes(b"S" * 120)
 
         app = create_app(
@@ -2898,10 +2899,10 @@ class TestWebAppChipStem(unittest.TestCase):
         app.config["MIDITRACK_SESSION"].clear()
 
     def test_transform_syncs_stem_before_mixing(self) -> None:
-        stem_transform_calls: list[tuple[Path, Path, float, int]] = []
+        stem_transform_calls: list[tuple[Path, Path, float, int, bool]] = []
 
-        def fake_stem_transformer(input_path, output_path, speed, transpose):
-            stem_transform_calls.append((input_path, output_path, speed, transpose))
+        def fake_stem_transformer(input_path, output_path, speed, transpose, *, fine):
+            stem_transform_calls.append((input_path, output_path, speed, transpose, fine))
             output_path.write_bytes(b"S" * 120)
 
         app = create_app(
@@ -2932,13 +2933,22 @@ class TestWebAppChipStem(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
 
         self.assertEqual(len(stem_transform_calls), 1)
-        _wav_path, _output_path, speed, transpose = stem_transform_calls[0]
+        _wav_path, _output_path, speed, transpose, fine = stem_transform_calls[0]
         self.assertEqual(speed, 1.2)
         self.assertEqual(transpose, -2)
+        # 既定の高速モード（試聴）ではR2エンジンで同期する。
+        self.assertFalse(fine)
 
         inputs, _out_wav = self.mix_calls[0]
         # 2つ目の入力（ステム）は生のchip_stem_pathではなく、同期後のWAVであること。
         self.assertTrue(inputs[1][0].name.endswith(".synced.wav"))
+
+        # 最終出力（WAVダウンロード＝品質モード）ではR3エンジンで同期し直す。
+        response = client.get("/api/download/wav", headers=AUTH_HEADERS)
+        self.assertEqual(response.status_code, 200)
+        response.close()
+        self.assertEqual(len(stem_transform_calls), 2)
+        self.assertTrue(stem_transform_calls[1][4])
         app.config["MIDITRACK_SESSION"].clear()
 
     def test_preview_works_without_chip_metadata_sidecar(self) -> None:
@@ -2975,10 +2985,10 @@ class TestWebAppChipStem(unittest.TestCase):
         _render_applied_midi()内の共通処理でstem_transformer(rubberband)へ
         渡され、フル尺レンダーと同じ経路で速度・ピッチが同期される。
         """
-        stem_transform_calls: list[tuple[Path, Path, float, int]] = []
+        stem_transform_calls: list[tuple[Path, Path, float, int, bool]] = []
 
-        def fake_stem_transformer(input_path, output_path, speed, transpose):
-            stem_transform_calls.append((input_path, output_path, speed, transpose))
+        def fake_stem_transformer(input_path, output_path, speed, transpose, *, fine):
+            stem_transform_calls.append((input_path, output_path, speed, transpose, fine))
             output_path.write_bytes(b"S" * 120)
 
         trim_calls: list[tuple[Path, Path]] = []
@@ -3025,16 +3035,18 @@ class TestWebAppChipStem(unittest.TestCase):
         self.assertEqual(len(trim_calls), 1)
         trimmed_output = trim_calls[0][1]
         self.assertEqual(len(stem_transform_calls), 1)
-        synced_input, _synced_output, speed, transpose = stem_transform_calls[0]
+        synced_input, _synced_output, speed, transpose, fine = stem_transform_calls[0]
         self.assertEqual(synced_input, trimmed_output)
         self.assertEqual(speed, 1.2)
         self.assertEqual(transpose, -2)
+        # プレビューは試聴なのでR2エンジンで同期する。
+        self.assertFalse(fine)
         app.config["MIDITRACK_SESSION"].clear()
 
     def test_default_transform_never_invokes_stem_transformer_even_with_stem(self) -> None:
         stem_transform_calls: list[Path] = []
 
-        def fake_stem_transformer(input_path, output_path, _speed, _transpose):
+        def fake_stem_transformer(input_path, output_path, _speed, _transpose, *, fine):
             stem_transform_calls.append(input_path)
             output_path.write_bytes(b"S" * 120)
 
@@ -3097,11 +3109,11 @@ class TestWebAppChipStem(unittest.TestCase):
         # 分離不可能な実機ノイズ/DPCMステムは1本のWAVとして_noise_origサフィックス
         # で出力され、mix.STEM_GAINが焼き込まれる。transformが有効なときは
         # ensure_render()と同じくrubberbandで先に同期される。
-        stem_transform_calls: list[tuple[Path, float, int]] = []
+        stem_transform_calls: list[tuple[Path, float, int, bool]] = []
         gain_calls: list[tuple[Path, float]] = []
 
-        def fake_stem_transformer(input_path, output_path, speed, transpose):
-            stem_transform_calls.append((input_path, speed, transpose))
+        def fake_stem_transformer(input_path, output_path, speed, transpose, *, fine):
+            stem_transform_calls.append((input_path, speed, transpose, fine))
             output_path.write_bytes(input_path.read_bytes())
 
         def fake_gain_applier(input_path, output_path, gain):
@@ -3139,7 +3151,9 @@ class TestWebAppChipStem(unittest.TestCase):
         self.assertIn(("ノイズ/DPCM", "orig"), {(i["track"], i["kind"]) for i in payload["items"]})
 
         self.assertEqual(len(stem_transform_calls), 1)
-        _wav_path, speed, transpose = stem_transform_calls[0]
+        _wav_path, speed, transpose, fine = stem_transform_calls[0]
+        # トラックごとの書き出しは最終出力なのでR3エンジンで同期する。
+        self.assertTrue(fine)
         self.assertEqual(speed, 1.2)
         self.assertEqual(transpose, -2)
         # ステム自身にはmix.STEM_GAIN(0.55)、fluidsynthでレンダリングした各トラック
@@ -3673,7 +3687,7 @@ class TestWebAppLibvgmTrackSource(unittest.TestCase):
 
         # バリエーション一括生成で実物のrubberbandを起動せず、ダミーWAVを
         # ステム同期できるよう注入する。
-        def fake_stem_transformer(input_path, output_path, _speed, _transpose):
+        def fake_stem_transformer(input_path, output_path, _speed, _transpose, *, fine):
             output_path.write_bytes(input_path.read_bytes())
 
         # 「トラックごとに出力」（POST /api/tracks/export）のゲイン焼き込み
